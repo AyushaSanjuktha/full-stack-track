@@ -1,0 +1,10 @@
+---
+description: Python style and safety rules for this project
+alwaysApply: true
+---
+
+- Use type hints on every function.
+- Keep functions small and give each module one job.
+- Do not add new dependencies without asking me.
+- Change only the files listed in the approved plan.
+- After a change run `uv run pytest -q` and report the result.
