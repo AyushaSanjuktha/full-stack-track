@@ -1,43 +1,19 @@
 import { useState } from "react";
-import TodoForm from "./components/TodoForm";
-import TodoList from "./components/TodoList";
-type Todo = {
-  id: number;
-  text: string;
-  completed: boolean;
-};
+import TicketList from "./components/TicketList";
+import TicketForm from "./components/TicketForm";
+
 function App() {
-  const [todos, setTodos] = useState<Todo[]>([]);
-  const addTodo = (text: string) => {
-    const newTodo = {
-      id: Date.now(),
-      text: text,
-      completed: false,
-    };
-    setTodos([...todos, newTodo]);
-  };
-  const toggleTodo = (id: number) => {
-    setTodos(
-      todos.map((todo) =>
-        todo.id === id
-          ? { ...todo, completed: !todo.completed }
-          : todo
-      )
-    );
-  };
-  const deleteTodo = (id: number) => {
-    setTodos(todos.filter((todo) => todo.id !== id));
-  };
+  const [refreshKey, setRefreshKey] = useState(0);
+
   return (
     <div>
-      <h1>My Todo List</h1>
-      <TodoForm onAdd={addTodo} />
-      <TodoList
-        todos={todos}
-        onToggle={toggleTodo}
-        onDelete={deleteTodo}
-      />
+      <h1>Ticket Management System</h1>
+
+      <TicketForm onCreated={() => setRefreshKey(refreshKey + 1)} />
+
+      <TicketList refreshKey={refreshKey} />
     </div>
   );
 }
+
 export default App;
