@@ -1,0 +1,79 @@
+.ticket-filter {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid #e5e4e7;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: #3f3a45;
+  text-align: left;
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+}
+
+.ticket-filter__legend {
+  padding: 0 0.25rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #08060d;
+}
+
+.ticket-filter__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin-top: 0.5rem;
+}
+
+.ticket-filter__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.ticket-filter__option input {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+  accent-color: #6b6375;
+}
+
+.ticket-filter__option:hover {
+  color: #2563eb;
+}
+
+.ticket-filter__option input:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
+}
+
+@media (max-width: 480px) {
+  .ticket-filter {
+    padding: 0.75rem;
+  }
+
+  .ticket-filter__options {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.25rem;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .ticket-filter {
+    background: #1f2028;
+    color: #d1d5db;
+    border-color: #2e303a;
+  }
+
+  .ticket-filter__legend {
+    color: #f3f4f6;
+  }
+
+  .ticket-filter__option input:focus-visible {
+    outline-color: #93c5fd;
+  }
+}
