@@ -1,49 +1,74 @@
 import { useState } from "react";
 import { createTicket } from "../api/client";
+
 type TicketFormProps = {
-  onCreated: () => void;  };
+  onCreated: (ticketId: number) => void;
+};
+
 function TicketForm({ onCreated }: TicketFormProps) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState("medium");
   const [userId, setUserId] = useState("1");
   const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage("");
+
+    if (!title.trim() || !description.trim()) {
+      setMessage("Title and description are required.");
+      return;
+    }
+
+    if (!Number.isInteger(Number(userId)) || Number(userId) < 1) {
+      setMessage("Enter a valid user ID.");
+      return;
+    }
+
+    setLoading(true);
+
     try {
-      await createTicket({
-        title,
-        description,
+      const ticket = await createTicket({
+        title: title.trim(),
+        description: description.trim(),
         priority,
         user_id: Number(userId),
       });
-      setMessage("Ticket created successfully!");
-      setTitle("");
-      setDescription("");
-      onCreated();
+
+      onCreated(ticket.id);
     } catch {
-      setMessage("Failed to create ticket");
-    }  };
+      setMessage("Failed to create ticket. Please check your details.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <form onSubmit={handleSubmit}>
       <h2>Create Ticket</h2>
 
+      <label htmlFor="title">Title</label>
       <input
-        placeholder="Ticket title"
+        id="title"
         value={title}
         onChange={(e) => setTitle(e.target.value)}
+        maxLength={200}
         required
       />
-      <br />
+
+      <label htmlFor="description">Description</label>
       <textarea
-        placeholder="Description"
+        id="description"
         value={description}
         onChange={(e) => setDescription(e.target.value)}
         required
       />
-      <br />
+
+      <label htmlFor="priority">Priority</label>
       <select
+        id="priority"
         value={priority}
         onChange={(e) => setPriority(e.target.value)}
       >
@@ -51,18 +76,24 @@ function TicketForm({ onCreated }: TicketFormProps) {
         <option value="medium">Medium</option>
         <option value="high">High</option>
       </select>
-      <br />
+
+      <label htmlFor="userId">User ID</label>
       <input
+        id="userId"
         type="number"
-        placeholder="User ID"
+        min="1"
         value={userId}
         onChange={(e) => setUserId(e.target.value)}
         required
       />
-      <br />
-      <button type="submit">Create Ticket</button>
-      <p>{message}</p>
+
+      <button type="submit" disabled={loading}>
+        {loading ? "Creating..." : "Create Ticket"}
+      </button>
+
+      {message && <p role="alert">{message}</p>}
     </form>
   );
 }
+
 export default TicketForm;

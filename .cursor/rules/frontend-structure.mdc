@@ -1,0 +1,21 @@
+---
+description: Rules for the React ticket frontend
+alwaysApply: true
+---
+
+# Frontend Structure
+
+- Use React with TypeScript.
+- Keep API requests inside `src/api/client.ts`.
+- Do not call fetch directly inside UI components.
+- Keep reusable components inside `src/components/`.
+- Keep page-level components inside `src/pages/`.
+- Keep application routes inside `src/App.tsx`.
+- Use React Router for navigation.
+- Use TypeScript types for API data and component props.
+- Avoid using `any`.
+- Do not hard-code API URLs inside components.
+- Use proper labels for form inputs.
+- Display loading, empty and error states.
+- Keep components simple and easy to maintain.
+- Do not add dependencies without approval.
