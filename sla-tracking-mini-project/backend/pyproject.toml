@@ -1,0 +1,38 @@
+[project]
+name = "full-stack-track"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "fastapi>=0.165.1",
+    "google-genai>=3.8.0",
+    "httpx>=0.29.0",
+    "openai>=3.66.0",
+    "openai-agents>=0.27.0,<1",
+    "pwdlib[argon2]>=0.4.2",
+    "pyjwt>=2.15.1",
+    "python-multipart>=0.0.34",
+    "sqlalchemy>=2.1.10",
+    "uvicorn>=0.55.0",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp[cli]>=2.3.0,<3"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+]
+
+[tool.coverage.run]
+source = ["ticket_api"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["ticket_api/tests"]
+addopts = "--cov=ticket_api --cov-report=term-missing"

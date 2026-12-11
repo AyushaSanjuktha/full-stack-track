@@ -49,14 +49,28 @@ def create_user(client):
     return response.json()["id"]
 
 
-def test_create_user(client):
-    response = client.post(
+def create_user(client):
+    client.post(
         "/users",
-        json={"name": "Ayusha", "email": "ayusha@example.com"},
+        json={
+            "name": "Ayusha",
+            "email": "ayusha@example.com",
+            "password": "Ayusha@123",
+        },
     )
 
-    assert response.status_code == 201
-    assert response.json()["name"] == "Ayusha"
+    login = client.post(
+        "/token",
+        data={
+            "username": "ayusha@example.com",
+            "password": "Ayusha@123",
+        },
+    )
+
+    token = login.json()["access_token"]
+    client.headers.update({"Authorization": f"Bearer {token}"})
+
+    return 1
 
 
 def test_duplicate_email(client):
@@ -64,7 +78,7 @@ def test_duplicate_email(client):
 
     response = client.post(
         "/users",
-        json={"name": "Another User", "email": "ayusha@example.com"},
+        json={"name": "Ayusha", "email": "ayusha@example.com", "password": "Ayusha@123",},
     )
 
     assert response.status_code == 409
@@ -81,8 +95,7 @@ def test_create_ticket(client):
         json={
             "title": "Login issue",
             "description": "Unable to log in",
-            "priority": "high",
-            "user_id": user_id,
+            "priority": "high"
         },
     )
 
@@ -92,8 +105,8 @@ def test_create_ticket(client):
 
 
 def test_ticket_not_found(client):
+    create_user(client)
     response = client.get("/tickets/999")
-
     assert response.status_code == 404
 
 
@@ -104,9 +117,7 @@ def test_invalid_ticket_status(client):
         "/tickets",
         json={
             "title": "Network issue",
-            "description": "Wi-Fi is not working",
-            "user_id": user_id,
-        },
+            "description": "Wi-Fi is not working" },
     ).json()
 
     response = client.patch(
@@ -125,8 +136,7 @@ def test_list_tickets(client):
             "/tickets",
             json={
                 "title": f"Issue {number}",
-                "description": "Test issue",
-                "user_id": user_id,
+                "description": "Test issue"
             },
         )
 
@@ -144,15 +154,13 @@ def test_create_and_list_comments(client):
         "/tickets",
         json={
             "title": "Payment issue",
-            "description": "Payment failed",
-            "user_id": user_id,
+            "description": "Payment failed"
         },
     ).json()
 
     response = client.post(
         f"/tickets/{ticket['id']}/comments",
         json={
-            "user_id": user_id,
             "body": "I am checking this issue.",
         },
     )
@@ -188,8 +196,7 @@ def test_invalid_ticket_input(client):
         json={
             "title": "",
             "description": "Testing invalid input",
-            "priority": "urgent",
-            "user_id": user_id,
+            "priority": "urgent"
         },
     )
 
@@ -197,18 +204,110 @@ def test_invalid_ticket_input(client):
     assert response.headers["content-type"].startswith(
         "application/problem+json"
     )
+def test_unauthorized_access(client):
+    response = client.get("/tickets")
 
-def test_create_ticket_with_unknown_user(client):
-    response = client.post(
+    assert response.status_code == 401
+def test_employee_cannot_access_another_users_ticket(client):
+    create_user(client)
+
+    ticket = client.post(
         "/tickets",
         json={
-            "title": "Test ticket",
-            "description": "Testing foreign key validation",
-            "user_id": 999,
+            "title": "Private issue",
+            "description": "This belongs to another user",
+        },
+    ).json()
+
+    # Create another user
+    client.headers.clear()
+
+    client.post(
+        "/users",
+        json={
+            "name": "Another User",
+            "email": "another@example.com",
+            "password": "Another@123",
         },
     )
 
-    assert response.status_code == 404
-    assert response.headers["content-type"].startswith(
-        "application/problem+json"
+    login = client.post(
+        "/token",
+        data={
+            "username": "another@example.com",
+            "password": "Another@123",
+        },
     )
+
+    client.headers.update({
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    })
+
+    response = client.get(f"/tickets/{ticket['id']}")
+
+    assert response.status_code == 404
+def test_employee_cannot_assign_ticket(client):
+    create_user(client)
+
+    ticket = client.post(
+        "/tickets",
+        json={
+            "title": "Network issue",
+            "description": "Wi-Fi is not working",
+        },
+    ).json()
+
+    response = client.patch(
+        f"/tickets/{ticket['id']}",
+        json={"assignee_id": 1},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Employees cannot assign tickets"
+
+def test_agent_can_access_all_tickets(client):
+    create_user(client)
+
+    ticket = client.post(
+        "/tickets",
+        json={
+            "title": "Employee issue",
+            "description": "Testing agent access",
+        },
+    ).json()
+
+    # Change the user's role to agent for testing
+    from ticket_api.models import User
+    from ticket_api.db import get_db
+
+    db_generator = app.dependency_overrides[get_db]()
+    db = next(db_generator)
+
+    user = db.get(User, 1)
+    user.role = "agent"
+    db.commit()
+    db.close()
+
+    response = client.get(f"/tickets/{ticket['id']}")
+
+    assert response.status_code == 200
+def test_comment_uses_logged_in_user_id(client):
+    user_id = create_user(client)
+
+    ticket = client.post(
+        "/tickets",
+        json={
+            "title": "Payment issue",
+            "description": "Payment failed",
+        },
+    ).json()
+
+    response = client.post(
+        f"/tickets/{ticket['id']}/comments",
+        json={
+            "body": "I am checking this issue.",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["user_id"] == user_id

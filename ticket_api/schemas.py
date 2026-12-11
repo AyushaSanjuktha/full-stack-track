@@ -28,16 +28,15 @@ def _validate_email(value: str) -> str:
         raise ValueError("value is not a valid email address")
     return value
 
-
 class UserCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=8, max_length=128)
 
     @field_validator("email")
     @classmethod
     def validate_email(cls, value: str) -> str:
         return _validate_email(value)
-
 
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -45,14 +44,13 @@ class UserRead(BaseModel):
     id: int
     name: str
     email: str
+    role: str
 
 
 class TicketCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str
     priority: TicketPriority = TicketPriority.MEDIUM
-    user_id: int = Field(ge=1)
-    assignee_id: int | None = Field(default=None, ge=1)
 
 
 class TicketUpdate(BaseModel):
@@ -87,11 +85,8 @@ class TicketList(BaseModel):
     offset: int
     items: list[TicketRead]
 
-
 class CommentCreate(BaseModel):
-    user_id: int = Field(ge=1)
     body: str = Field(min_length=1, max_length=2000)
-
 
 class CommentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
