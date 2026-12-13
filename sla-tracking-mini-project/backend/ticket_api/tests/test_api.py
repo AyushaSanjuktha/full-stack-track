@@ -1,24 +1,34 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool
 
-from ticket_api import llm, suggestions
+from ticket_api import embeddings, llm, suggestions
 from ticket_api.db import Base, get_db
 from ticket_api.main import app
-from ticket_api.models import Ticket, TicketAISuggestion, User
+from ticket_api.models import (
+    Ticket,
+    TicketAISuggestion,
+    TicketEmbedding,
+    User,
+)
 from ticket_api.schemas import TicketCategory, TicketPriority, TicketSuggestion
 
 
 @pytest.fixture
-def client():
+def client(tmp_path):
+    db_path = tmp_path / "test.db"
+    sync_url = f"sqlite:///{db_path.as_posix()}"
+    async_url = f"sqlite+aiosqlite:///{db_path.as_posix()}"
+
     engine = create_engine(
-        "sqlite://",
+        sync_url,
         connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
     )
 
     TestingSessionLocal = sessionmaker(
@@ -29,21 +39,31 @@ def client():
 
     Base.metadata.create_all(bind=engine)
 
-    def override_get_db():
-        db = TestingSessionLocal()
-        try:
+    async_engine = create_async_engine(
+        async_url,
+        connect_args={"check_same_thread": False},
+        poolclass=NullPool,
+    )
+    TestingAsyncSessionLocal = async_sessionmaker(
+        bind=async_engine,
+        autoflush=False,
+    )
+
+    async def override_get_db():
+        async with TestingAsyncSessionLocal() as db:
             yield db
-        finally:
-            db.close()
 
     app.dependency_overrides[get_db] = override_get_db
+    app.state.testing_session_local = TestingSessionLocal
 
     with TestClient(app) as test_client:
         yield test_client
 
     app.dependency_overrides.clear()
+    del app.state.testing_session_local
     Base.metadata.drop_all(bind=engine)
     engine.dispose()
+    asyncio.run(async_engine.dispose())
 
 
 def create_user(client):
@@ -83,26 +103,18 @@ def _utc_naive_now() -> datetime:
 
 
 def _update_ticket(ticket_id: int, **values: object) -> None:
-    generator = app.dependency_overrides[get_db]()
-    db = next(generator)
-    try:
+    with app.state.testing_session_local() as db:
         ticket = db.get(Ticket, ticket_id)
         for name, value in values.items():
             setattr(ticket, name, value)
         db.commit()
-    finally:
-        generator.close()
 
 
 def _promote_to_agent(email: str) -> None:
-    generator = app.dependency_overrides[get_db]()
-    db = next(generator)
-    try:
+    with app.state.testing_session_local() as db:
         user = db.query(User).filter_by(email=email).first()
         user.role = "agent"
         db.commit()
-    finally:
-        generator.close()
 
 
 def _register_and_login(
@@ -350,16 +362,10 @@ def test_agent_can_access_all_tickets(client):
     token = login_response.json()["access_token"]
 
     # Change the second user's role to agent in the test database
-    from ticket_api.models import User
-    from ticket_api.db import get_db
-
-    db_generator = app.dependency_overrides[get_db]()
-    db = next(db_generator)
-
-    agent = db.get(User, 2)
-    agent.role = "agent"
-    db.commit()
-    db_generator.close()
+    with app.state.testing_session_local() as db:
+        agent = db.get(User, 2)
+        agent.role = "agent"
+        db.commit()
 
     client.headers["Authorization"] = f"Bearer {token}"
 
@@ -454,15 +460,10 @@ def test_login_rate_limit(client):
 def test_inactive_user_cannot_login_or_access_tickets(client):
     create_user(client)
 
-    from ticket_api.models import User
-
-    db_generator = app.dependency_overrides[get_db]()
-    db = next(db_generator)
-
-    user = db.query(User).filter_by(email="ayusha@example.com").first()
-    user.is_active = False
-    db.commit()
-    db_generator.close()
+    with app.state.testing_session_local() as db:
+        user = db.query(User).filter_by(email="ayusha@example.com").first()
+        user.is_active = False
+        db.commit()
 
     login = client.post(
         "/token",
@@ -621,7 +622,7 @@ def test_ticket_due_exactly_now_is_not_overdue(client, monkeypatch):
     create_user(client)
     frozen = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
     naive_frozen = frozen.replace(tzinfo=None)
-    monkeypatch.setattr("ticket_api.main.utc_now", lambda: frozen)
+    monkeypatch.setattr("ticket_api.routers.tasks.utc_now", lambda: frozen)
 
     ticket = _create_ticket(client)
     _update_ticket(
@@ -678,13 +679,9 @@ def test_overdue_filter_combines_with_assignee_id(client):
     _register_and_login(client, "agent-sla@example.com", "AgentPass123")
     _promote_to_agent("agent-sla@example.com")
 
-    generator = app.dependency_overrides[get_db]()
-    db = next(generator)
-    try:
+    with app.state.testing_session_local() as db:
         agent = db.query(User).filter_by(email="agent-sla@example.com").first()
         agent_id = agent.id
-    finally:
-        generator.close()
 
     now = _utc_naive_now()
     assigned = _create_ticket(client, title="Assigned")
@@ -742,7 +739,7 @@ def test_dashboard_due_soon_boundaries_are_inclusive(client, monkeypatch):
     create_user(client)
     frozen = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
     naive_frozen = frozen.replace(tzinfo=None)
-    monkeypatch.setattr("ticket_api.main.utc_now", lambda: frozen)
+    monkeypatch.setattr("ticket_api.routers.tasks.utc_now", lambda: frozen)
 
     due_now = _create_ticket(client, title="Due now", priority="high")
     _update_ticket(
@@ -793,7 +790,7 @@ def test_dashboard_excludes_resolved_and_closed_from_sla_counts(
     create_user(client)
     frozen = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
     naive_frozen = frozen.replace(tzinfo=None)
-    monkeypatch.setattr("ticket_api.main.utc_now", lambda: frozen)
+    monkeypatch.setattr("ticket_api.routers.tasks.utc_now", lambda: frozen)
 
     resolved = _create_ticket(client, title="Resolved overdue")
     _update_ticket(
@@ -823,9 +820,7 @@ def test_dashboard_requires_authentication(client):
 
 
 def _suggestion_rows() -> list[dict]:
-    generator = app.dependency_overrides[get_db]()
-    db = next(generator)
-    try:
+    with app.state.testing_session_local() as db:
         rows = db.query(TicketAISuggestion).order_by(TicketAISuggestion.id).all()
         return [
             {
@@ -850,8 +845,6 @@ def _suggestion_rows() -> list[dict]:
             }
             for row in rows
         ]
-    finally:
-        generator.close()
 
 
 SUGGESTED_REPLY = "Thanks for reporting this. Our team is looking into it."
@@ -1046,14 +1039,10 @@ def test_suggest_ticket_masks_pii_and_keeps_original_ticket_content(
     assert ticket["title"] == title
     assert ticket["description"] == description
 
-    generator = app.dependency_overrides[get_db]()
-    db = next(generator)
-    try:
+    with app.state.testing_session_local() as db:
         stored = db.get(Ticket, ticket["id"])
         assert stored.title == title
         assert stored.description == description
-    finally:
-        generator.close()
 
 
 def test_suggest_ticket_rejects_blank_fields(client):
@@ -1521,6 +1510,410 @@ def test_create_ticket_validation_errors(client, payload, case):
     response = client.post("/tickets", json=payload)
 
     assert response.status_code == 422, case
+    assert response.headers["content-type"].startswith(
+        "application/problem+json"
+    )
+
+
+# --- Similar resolved-ticket search -----------------------------------------
+
+
+def _create_resolved_ticket(
+    client: TestClient,
+    title: str,
+    description: str = "Resolved test ticket",
+    *,
+    status: str = "resolved",
+    category: str = "other",
+    priority: str = "medium",
+) -> dict:
+    response = client.post(
+        "/tickets",
+        json={
+            "title": title,
+            "description": description,
+            "category": category,
+            "priority": priority,
+        },
+    )
+    assert response.status_code == 201
+    ticket = response.json()
+    _update_ticket(
+        ticket["id"],
+        status=status,
+        category=category,
+        priority=priority,
+    )
+    ticket["status"] = status
+    ticket["category"] = category
+    ticket["priority"] = priority
+    return ticket
+
+
+def _similarity_vector(text: str) -> list[float]:
+    lowered = text.lower()
+
+    if "vpn" in lowered:
+        return [1.0, 0.0, 0.0]
+
+    if "wifi" in lowered:
+        return [0.8, 0.2, 0.0]
+
+    if "printer" in lowered:
+        return [0.0, 1.0, 0.0]
+
+    return [0.0, 0.0, 1.0]
+
+
+def _patch_similar_embeddings(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    error: BaseException | None = None,
+) -> list[dict]:
+    calls: list[dict] = []
+
+    async def fake_embed(
+        texts: list[str],
+        *,
+        model: str | None = None,
+        dimensions: int | None = None,
+    ) -> list[list[float]]:
+        calls.append(
+            {
+                "texts": list(texts),
+                "model": model,
+                "dimensions": dimensions,
+            }
+        )
+
+        if error is not None:
+            raise error
+
+        return [_similarity_vector(text) for text in texts]
+
+    monkeypatch.setattr(
+        "ticket_api.embeddings.embed_texts_async",
+        fake_embed,
+    )
+    monkeypatch.setenv("GEMINI_EMBEDDING_DIMENSIONS", "3")
+    return calls
+
+
+def _embedding_ticket_ids() -> set[int]:
+    with app.state.testing_session_local() as db:
+        rows = db.query(TicketEmbedding).all()
+        return {row.ticket_id for row in rows}
+
+
+def _embedding_model(ticket_id: int) -> str | None:
+    with app.state.testing_session_local() as db:
+        row = (
+            db.query(TicketEmbedding)
+            .filter(TicketEmbedding.ticket_id == ticket_id)
+            .one_or_none()
+        )
+        return None if row is None else row.model
+
+
+def test_similar_requires_authentication(client):
+    response = client.get("/tickets/1/similar")
+
+    assert response.status_code == 401
+
+
+def test_similar_unknown_ticket_returns_404(client):
+    create_user(client)
+
+    response = client.get("/tickets/9999/similar")
+
+    assert response.status_code == 404
+
+
+def test_similar_employee_cannot_use_another_users_source_ticket(client):
+    create_user(client)
+    ticket = _create_resolved_ticket(client, "VPN issue", status="open")
+
+    _register_and_login(client, "other@example.com", "Other@123")
+
+    response = client.get(f"/tickets/{ticket['id']}/similar")
+
+    assert response.status_code == 404
+
+
+def test_similar_happy_path_orders_and_returns_expected_fields(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_user(client)
+    source = _create_resolved_ticket(client, "VPN issue", status="open")
+    first = _create_resolved_ticket(
+        client,
+        "VPN authentication failure",
+        category="network",
+        priority="high",
+    )
+    second = _create_resolved_ticket(
+        client,
+        "VPN client rejects saved credentials",
+        category="network",
+    )
+    third = _create_resolved_ticket(
+        client,
+        "WiFi drops every few minutes",
+        category="network",
+    )
+    fourth = _create_resolved_ticket(
+        client,
+        "Printer shows offline",
+        category="hardware",
+    )
+    calls = _patch_similar_embeddings(monkeypatch)
+
+    response = client.get(f"/tickets/{source['id']}/similar?limit=3")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ticket_id"] == source["id"]
+    assert body["model"] == embeddings.DEFAULT_EMBEDDING_MODEL
+    assert body["dimensions"] == 3
+    assert body["limit"] == 3
+    assert [item["id"] for item in body["items"]] == [
+        second["id"],
+        first["id"],
+        third["id"],
+    ]
+
+    top = body["items"][0]
+    assert top["title"] == "VPN client rejects saved credentials"
+    assert top["status"] == "resolved"
+    assert top["category"] == "network"
+    assert top["priority"] == "medium"
+    assert top["similarity"] == 1.0
+    assert body["items"][2]["similarity"] == round(
+        0.8 / (0.68 ** 0.5),
+        4,
+    )
+    assert fourth["id"] not in [item["id"] for item in body["items"]]
+    assert len(calls) == 1
+
+
+def test_similar_excludes_source_and_non_resolved_tickets(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_user(client)
+    source = _create_resolved_ticket(client, "VPN issue")
+    resolved = _create_resolved_ticket(client, "VPN password reset")
+    open_ticket = _create_resolved_ticket(client, "VPN open", status="open")
+    in_progress = _create_resolved_ticket(
+        client,
+        "VPN in progress",
+        status="in_progress",
+    )
+    closed = _create_resolved_ticket(client, "VPN closed", status="closed")
+    _patch_similar_embeddings(monkeypatch)
+
+    response = client.get(f"/tickets/{source['id']}/similar?limit=10")
+
+    assert response.status_code == 200
+    ids = [item["id"] for item in response.json()["items"]]
+    assert resolved["id"] in ids
+    assert source["id"] not in ids
+    assert open_ticket["id"] not in ids
+    assert in_progress["id"] not in ids
+    assert closed["id"] not in ids
+
+
+def test_similar_employee_visibility_isolation(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_user(client)
+    employee_token = client.headers["Authorization"]
+    source = _create_resolved_ticket(client, "VPN issue", status="open")
+    own_resolved = _create_resolved_ticket(client, "VPN own resolution")
+
+    _register_and_login(client, "other@example.com", "Other@123")
+    other_resolved = _create_resolved_ticket(
+        client,
+        "VPN other resolution",
+    )
+    client.headers["Authorization"] = employee_token
+    _patch_similar_embeddings(monkeypatch)
+
+    response = client.get(f"/tickets/{source['id']}/similar?limit=10")
+
+    assert response.status_code == 200
+    ids = [item["id"] for item in response.json()["items"]]
+    assert own_resolved["id"] in ids
+    assert other_resolved["id"] not in ids
+
+
+def test_similar_agent_sees_all_users_resolved_tickets(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_user(client)
+    employee_token = client.headers["Authorization"]
+    source = _create_resolved_ticket(client, "VPN issue", status="open")
+    own_resolved = _create_resolved_ticket(client, "VPN own resolution")
+
+    _register_and_login(client, "other@example.com", "Other@123")
+    other_resolved = _create_resolved_ticket(
+        client,
+        "VPN other resolution",
+    )
+    client.headers["Authorization"] = employee_token
+    _patch_similar_embeddings(monkeypatch)
+
+    employee_response = client.get(
+        f"/tickets/{source['id']}/similar?limit=10"
+    )
+    assert employee_response.status_code == 200
+    employee_ids = [
+        item["id"] for item in employee_response.json()["items"]
+    ]
+    assert own_resolved["id"] in employee_ids
+    assert other_resolved["id"] not in employee_ids
+
+    _promote_to_agent("ayusha@example.com")
+    agent_response = client.get(f"/tickets/{source['id']}/similar?limit=10")
+
+    assert agent_response.status_code == 200
+    agent_ids = [item["id"] for item in agent_response.json()["items"]]
+    assert own_resolved["id"] in agent_ids
+    assert other_resolved["id"] in agent_ids
+
+
+def test_similar_empty_resolved_collection_skips_gemini(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_user(client)
+    source = _create_resolved_ticket(client, "VPN issue", status="open")
+    _create_resolved_ticket(client, "VPN still open", status="open")
+    _create_resolved_ticket(client, "VPN in progress", status="in_progress")
+    calls = _patch_similar_embeddings(monkeypatch)
+
+    response = client.get(f"/tickets/{source['id']}/similar")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["items"] == []
+    assert body["ticket_id"] == source["id"]
+    assert calls == []
+
+
+@pytest.mark.parametrize("limit", ["0", "11", "not-a-number"])
+def test_similar_rejects_invalid_limit(client, limit: str):
+    create_user(client)
+    ticket = _create_resolved_ticket(client, "VPN issue", status="open")
+
+    response = client.get(f"/tickets/{ticket['id']}/similar?limit={limit}")
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("limit", ["1", "3", "10"])
+def test_similar_accepts_valid_limit(client, limit: str, monkeypatch):
+    create_user(client)
+    source = _create_resolved_ticket(client, "VPN issue", status="open")
+    _create_resolved_ticket(client, "VPN resolution")
+    _patch_similar_embeddings(monkeypatch)
+
+    response = client.get(f"/tickets/{source['id']}/similar?limit={limit}")
+
+    assert response.status_code == 200
+    assert response.json()["limit"] == int(limit)
+
+
+def test_similar_reuses_cached_embeddings(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_user(client)
+    source = _create_resolved_ticket(client, "VPN issue", status="open")
+    candidate = _create_resolved_ticket(client, "VPN resolution")
+    calls = _patch_similar_embeddings(monkeypatch)
+
+    first = client.get(f"/tickets/{source['id']}/similar")
+    second = client.get(f"/tickets/{source['id']}/similar")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert len(calls) == 1
+    assert _embedding_ticket_ids() == {source["id"], candidate["id"]}
+
+
+def test_similar_refreshes_stale_embeddings(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_user(client)
+    source = _create_resolved_ticket(client, "VPN issue", status="open")
+    candidate = _create_resolved_ticket(client, "VPN resolution")
+    calls = _patch_similar_embeddings(monkeypatch)
+
+    first = client.get(f"/tickets/{source['id']}/similar")
+    assert first.status_code == 200
+
+    with app.state.testing_session_local() as db:
+        row = (
+            db.query(TicketEmbedding)
+            .filter(TicketEmbedding.ticket_id == candidate["id"])
+            .one()
+        )
+        row.model = "old-embedding-model"
+        db.commit()
+
+    second = client.get(f"/tickets/{source['id']}/similar")
+
+    assert second.status_code == 200
+    assert len(calls) == 2
+    assert _embedding_model(candidate["id"]) == (
+        embeddings.DEFAULT_EMBEDDING_MODEL
+    )
+
+
+def test_similar_missing_api_key_returns_503(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_user(client)
+    source = _create_resolved_ticket(client, "VPN issue", status="open")
+    _create_resolved_ticket(client, "VPN resolution")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    response = client.get(f"/tickets/{source['id']}/similar")
+
+    assert response.status_code == 503
+    assert "GEMINI_API_KEY" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code"),
+    [
+        (llm.LLMConfigError("GEMINI_API_KEY is not set."), 503),
+        (llm.LLMRateLimitError("Gemini rate limit reached."), 429),
+        (llm.LLMTimeoutError("Gemini request timed out."), 504),
+        (llm.LLMAPIError("Gemini API request failed."), 502),
+    ],
+    ids=["config", "rate-limit", "timeout", "api-error"],
+)
+def test_similar_maps_gemini_failures_to_http(
+    client,
+    monkeypatch: pytest.MonkeyPatch,
+    error: BaseException,
+    status_code: int,
+):
+    create_user(client)
+    source = _create_resolved_ticket(client, "VPN issue", status="open")
+    _create_resolved_ticket(client, "VPN resolution")
+    _patch_similar_embeddings(monkeypatch, error=error)
+
+    response = client.get(f"/tickets/{source['id']}/similar")
+
+    assert response.status_code == status_code
     assert response.headers["content-type"].startswith(
         "application/problem+json"
     )
