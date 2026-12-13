@@ -1,0 +1,51 @@
+.login-page {
+  display: flex;
+  justify-content: center;
+  padding: 2rem 1rem;
+}
+
+.login-page__form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 22rem;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  text-align: left;
+}
+
+.login-page__form h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.75rem;
+}
+
+.login-page__form label {
+  font-weight: 600;
+}
+
+.login-page__form input {
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  font: inherit;
+}
+
+.login-page__form button {
+  margin-top: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border: 0;
+  border-radius: 0.35rem;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.login-page__form button:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}

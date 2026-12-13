@@ -3,9 +3,11 @@ name = "full-stack-track"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "aiosqlite>=0.22.1",
     "alembic>=1.20.1",
     "fastapi>=0.165.1",
     "google-genai>=3.8.0",
+    "greenlet>=3.5.6",
     "httpx>=0.29.0",
     "openai>=3.66.0",
     "openai-agents>=0.27.0,<1",
