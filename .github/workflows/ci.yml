@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (Python 3.12)
+    runs-on: ubuntu-latest
+    env:
+      # CI-only placeholder secret. FastAPI auth requires JWT_SECRET_KEY with
+      # at least 32 characters; tests never use real credentials.
+      JWT_SECRET_KEY: ci-only-jwt-secret-placeholder-not-for-production
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: sla-tracking-mini-project/backend/uv.lock
+
+      - name: Install backend dependencies
+        working-directory: sla-tracking-mini-project/backend
+        run: uv sync --frozen
+
+      - name: Run backend tests
+        working-directory: sla-tracking-mini-project/backend
+        run: uv run pytest -q
+
+  frontend:
+    name: Frontend (Node.js 24)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: sla-tracking-mini-project/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: sla-tracking-mini-project/frontend
+        run: npm ci
+
+      - name: Lint frontend
+        working-directory: sla-tracking-mini-project/frontend
+        run: npm run lint
+
+      - name: Build frontend
+        working-directory: sla-tracking-mini-project/frontend
+        run: npm run build
