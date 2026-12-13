@@ -1,0 +1,162 @@
+.similar-tickets {
+  margin: 1.5rem 0;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  text-align: left;
+}
+
+.similar-tickets__heading {
+  margin: 0 0 0.75rem;
+  font-size: 1.25rem;
+}
+
+.similar-tickets__status,
+.similar-tickets__empty {
+  margin: 0;
+  font-style: italic;
+}
+
+.similar-tickets__error {
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #dc2626;
+  border-radius: 0.35rem;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.similar-tickets__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.similar-ticket {
+  position: relative;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.similar-ticket:hover {
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow);
+}
+
+.similar-ticket:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.similar-ticket__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.similar-ticket__title {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+.similar-ticket__title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* Cover the whole card with the title link while keeping a descriptive
+   accessible name. */
+.similar-ticket__title a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.similar-ticket__title a:focus-visible {
+  outline: none;
+}
+
+.similar-ticket__similarity {
+  flex: none;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.similar-ticket__description {
+  display: -webkit-box;
+  margin: 0.35rem 0 0.5rem;
+  overflow: hidden;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.similar-ticket__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin: 0.5rem 0 0;
+}
+
+.similar-ticket__field {
+  min-width: 0;
+}
+
+.similar-ticket__field dt {
+  margin: 0;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.similar-ticket__field dd {
+  margin: 0.1rem 0 0;
+  font-weight: 500;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .similar-tickets {
+    padding: 0.875rem 1rem;
+  }
+
+  .similar-ticket {
+    padding: 0.625rem 0.75rem;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .similar-tickets__error {
+    border-color: #f87171;
+    background: #3b1d1d;
+    color: #fecaca;
+  }
+}
