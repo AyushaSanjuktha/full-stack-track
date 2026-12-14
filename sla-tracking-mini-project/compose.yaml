@@ -1,0 +1,74 @@
+# Docker Compose stack for the SLA ticket app.
+#
+#   web (nginx :8080)  --/api-->  backend (FastAPI :8000)  -->  db (PostgreSQL :5432)
+#
+# Only `web` is published to the host (port 8080). The database port is not
+# published, and the backend port is internal only (see the commented block).
+#
+# Before starting: copy .env.example to .env and fill in real values.
+# `.env` is gitignored; never commit it.
+#
+# DATABASE_URL is built from POSTGRES_* below, so POSTGRES_PASSWORD must be
+# URL-safe (unreserved characters: letters, digits, `-`, `_`, `.`, `~`).
+# Avoid `@`, `/`, `:` and `#`, which would break URL parsing.
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tickets}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - copy .env.example to .env}
+      POSTGRES_DB: ${POSTGRES_DB:-tickets}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      # Normalized by ticket_api/db.py to the psycopg (v3) driver.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tickets}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - copy .env.example to .env}@db:5432/${POSTGRES_DB:-tickets}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required - copy .env.example to .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:8080}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+    # Uncomment only when debugging the API directly from the host.
+    # ports:
+    #   - "8000:8000"
+    healthcheck:
+      # /readyz covers database connectivity and the Alembic head revision.
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # Same-origin /api prefix; nginx strips it before proxying to backend.
+        VITE_API_URL: /api
+    ports:
+      - "8080:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

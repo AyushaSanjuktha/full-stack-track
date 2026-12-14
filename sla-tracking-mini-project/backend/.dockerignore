@@ -1,0 +1,80 @@
+# Build context for the FastAPI backend image.
+# Keep the context small and never ship local state, data, or secrets.
+
+# --- Python tooling state (never copy the host virtualenv) ---
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+test-results/
+playwright-report/
+
+# --- Local databases, backups, and their sidecar files (never ship data) ---
+*.db
+**/*.db
+*.db3
+**/*.db3
+*.sqlite
+**/*.sqlite
+*.sqlite3
+**/*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.backup-*
+**/*.backup-*
+*.bak
+*.tmp
+*.log
+
+# --- Secrets and environment files ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+**/secrets/
+
+# --- Version control, CI, and editor files ---
+.git/
+.gitignore
+.gitattributes
+.github/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Stray duplicate config and repo-only learning scripts ---
+# Only the root copy is excluded; ticket_api/alembic.ini is the authoritative
+# config and must stay in the context.
+alembic.ini
+day1*.py
+evaluate_triage.py
+
+# --- Tests are not needed in the runtime image ---
+ticket_api/tests/
+
+# --- Docker and docs metadata ---
+Dockerfile
+.dockerignore
+compose*.yml
+compose*.yaml
+README*
+*.md

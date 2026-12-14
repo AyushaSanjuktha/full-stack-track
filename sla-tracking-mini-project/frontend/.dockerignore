@@ -1,0 +1,42 @@
+# Build context for the React ticket UI image.
+# Keep the context small: dependencies are reinstalled and the bundle rebuilt
+# inside the image, and no local state or secrets may be baked in.
+
+# --- Dependencies and build output (regenerated in the builder stage) ---
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# --- Test and coverage artefacts ---
+playwright-report/
+test-results/
+blob-report/
+coverage/
+.nyc_output/
+e2e/
+playwright.config.ts
+
+# --- Secrets and environment files ---
+.env
+.env.*
+!.env.example
+
+# --- Version control, CI, and editor files ---
+.git/
+.gitignore
+.github/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Docker and docs metadata ---
+Dockerfile
+.dockerignore
+README*
+*.md

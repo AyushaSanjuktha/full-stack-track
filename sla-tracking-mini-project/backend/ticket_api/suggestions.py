@@ -8,6 +8,8 @@ from typing import NoReturn
 
 from google import genai
 from google.genai import errors, types
+from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
 from pydantic import ValidationError
 
 from ticket_api import llm, pii
@@ -23,8 +25,10 @@ TRIAGE_PROMPT_VERSION = "triage_v1"
 MAX_ATTEMPTS = 2
 DEFAULT_MAX_ATTEMPTS = MAX_ATTEMPTS
 RETRY_DELAY_SECONDS = 0.5
+GEMINI_SPAN_NAME = "llm.gemini.generate_content"
 
 _TRANSIENT_EXCEPTIONS = (*llm._TIMEOUT_EXCEPTIONS, *llm._HTTP_EXCEPTIONS)
+_tracer = trace.get_tracer("ticket_api.suggestions")
 
 
 class SuggestionError(llm.LLMError):
@@ -170,6 +174,23 @@ def _build_triage_result(
     )
 
 
+def _record_usage_attributes(
+    span: trace.Span,
+    result: TriageResult,
+) -> None:
+    """Attach the measured usage metrics to the Gemini span."""
+    span.set_attribute("llm.latency_ms", result.latency_ms)
+
+    token_attributes = {
+        "llm.prompt_tokens": result.prompt_tokens,
+        "llm.completion_tokens": result.completion_tokens,
+        "llm.total_tokens": result.total_tokens,
+    }
+    for key, value in token_attributes.items():
+        if value is not None:
+            span.set_attribute(key, value)
+
+
 def suggest_ticket_with_metrics(
     title: str,
     description: str,
@@ -196,35 +217,56 @@ def suggest_ticket_with_metrics(
     last_error: ValidationError | ValueError | None = None
     started_at = time.perf_counter()
 
-    with _create_client(api_key, timeout_ms) as client:
-        for attempt in range(1, max_attempts + 1):
-            try:
-                response = client.models.generate_content(
-                    model=model,
-                    contents=prompt,
-                    config=config,
-                )
-            except (errors.APIError, *_TRANSIENT_EXCEPTIONS) as exc:
-                if _is_retryable_provider_error(exc) and attempt < max_attempts:
-                    _retry_delay()
-                    continue
-                _raise_provider_error(exc, timeout_ms)
+    with _tracer.start_as_current_span(GEMINI_SPAN_NAME) as span:
+        span.set_attribute("llm.provider", "google")
+        span.set_attribute("llm.model", model)
+        span.set_attribute("llm.prompt_version", TRIAGE_PROMPT_VERSION)
 
-            try:
-                suggestion = _parse_response(response)
-            except (ValidationError, ValueError) as exc:
-                last_error = exc
-                if attempt < max_attempts:
-                    _retry_delay()
-                continue
+        try:
+            with _create_client(api_key, timeout_ms) as client:
+                for attempt in range(1, max_attempts + 1):
+                    span.set_attribute("llm.attempts", attempt)
 
-            return _build_triage_result(response, suggestion, started_at)
+                    try:
+                        response = client.models.generate_content(
+                            model=model,
+                            contents=prompt,
+                            config=config,
+                        )
+                    except (errors.APIError, *_TRANSIENT_EXCEPTIONS) as exc:
+                        if (
+                            _is_retryable_provider_error(exc)
+                            and attempt < max_attempts
+                        ):
+                            _retry_delay()
+                            continue
+                        _raise_provider_error(exc, timeout_ms)
 
-    raise SuggestionError(
-        "Gemini returned invalid structured output after "
-        f"{max_attempts} attempts. Expected a valid category, priority, and "
-        "suggested reply."
-    ) from last_error
+                    try:
+                        suggestion = _parse_response(response)
+                    except (ValidationError, ValueError) as exc:
+                        last_error = exc
+                        if attempt < max_attempts:
+                            _retry_delay()
+                        continue
+
+                    result = _build_triage_result(
+                        response,
+                        suggestion,
+                        started_at,
+                    )
+                    _record_usage_attributes(span, result)
+                    return result
+
+                raise SuggestionError(
+                    "Gemini returned invalid structured output after "
+                    f"{max_attempts} attempts. Expected a valid category, "
+                    "priority, and suggested reply."
+                ) from last_error
+        except Exception as exc:
+            span.record_exception(exc)
+            span.set_status(Status(StatusCode.ERROR, str(exc)))
+            raise
 
 
 def suggest_ticket_fields(

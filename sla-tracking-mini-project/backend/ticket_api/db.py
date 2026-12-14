@@ -14,17 +14,26 @@ DEFAULT_DATABASE_URL = "sqlite:///./ticket_api/ticket_api.db"
 
 
 def _sync_database_url(url: str) -> str:
-    """Normalize a SQLite URL for the synchronous engine consumers."""
+    """Normalize a database URL for the synchronous engine consumers."""
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg://", 1)
     if url.startswith("sqlite+aiosqlite://"):
         return url.replace("sqlite+aiosqlite://", "sqlite://", 1)
     return url
 
 
 def _async_database_url(url: str) -> str:
-    """Return the SQLite URL used by the asynchronous engine."""
+    """Return the database URL used by the asynchronous engine."""
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg://", 1)
     if url.startswith("sqlite://"):
         return url.replace("sqlite://", "sqlite+aiosqlite://", 1)
     return url
+
+
+def _is_postgres(url: str) -> bool:
+    """Report whether a normalized URL targets PostgreSQL."""
+    return url.startswith("postgresql")
 
 
 # DATABASE_URL stays synchronous for Alembic, seed.py, and the MCP subprocess.
@@ -43,10 +52,12 @@ def _connect_args(url: str) -> dict[str, object]:
 engine = create_engine(
     DATABASE_URL,
     connect_args=_connect_args(DATABASE_URL),
+    pool_pre_ping=_is_postgres(DATABASE_URL),
 )
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
     connect_args=_connect_args(ASYNC_DATABASE_URL),
+    pool_pre_ping=_is_postgres(ASYNC_DATABASE_URL),
 )
 
 if DATABASE_URL.startswith("sqlite"):
